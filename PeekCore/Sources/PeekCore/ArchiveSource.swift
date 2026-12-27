@@ -3,12 +3,36 @@ import CLibArchive
 
 public struct ArchiveSource: ContentSource {
     public let url: URL
-    public init(url: URL) { self.url = url }
+    private let preferredLanguages: [String]
+    private let timeLimit: TimeInterval
+
+    /// - Parameters:
+    ///   - preferredLanguages: Decides which legacy encoding to try first for
+    ///     names that aren't Unicode.
+    ///   - timeLimit: Listing a compressed tarball means decompressing all of
+    ///     it, so reading stops here and returns what it has.
+    public init(url: URL, preferredLanguages: [String] = Locale.preferredLanguages, timeLimit: TimeInterval = 3) {
+        self.url = url
+        self.preferredLanguages = preferredLanguages
+        self.timeLimit = timeLimit
+    }
 
     private static let OK: Int32 = 0          // ARCHIVE_OK
     private static let EOF: Int32 = 1         // ARCHIVE_EOF
+    private static let WARN: Int32 = -20      // ARCHIVE_WARN: entry is usable
+    private static let filterNone: Int32 = 0  // ARCHIVE_FILTER_NONE
     private static let AE_IFMT: UInt16 = 0o170000
     private static let AE_IFDIR: UInt16 = 0o040000
+
+    private struct Entry {
+        let name: Data
+        let isDirectory: Bool
+        let size: Int64
+        let modified: Date?
+    }
+
+    /// How draining one entry's data ended.
+    private enum Drain { case finished(Int64), damaged(Int64), timeLimit(Int64) }
 
     public func read() throws -> PreviewContents {
         guard let archive = archive_read_new() else {
@@ -16,7 +40,7 @@ public struct ArchiveSource: ContentSource {
         }
         defer { archive_read_free(archive) }
         archive_read_support_filter_all(archive)
-        if isBareGzip {
+        if isSingleCompressedFile {
             // Every-format detection lets weak bidders (e.g. mtree) misclaim a
             // gzipped text file. A gzipped tar still wins the tar bid; anything
             // else falls to `raw`, which yields the single decompressed file.
@@ -26,58 +50,88 @@ public struct ArchiveSource: ContentSource {
             archive_read_support_format_all(archive)
         }
 
-        let openResult = url.path.withCString { archive_read_open_filename(archive, $0, 10240) }
+        let openResult = url.path.withCString { archive_read_open_filename(archive, $0, 64 * 1024) }
         guard openResult == Self.OK else {
             throw ContentSourceError.cannotRead(Self.errorString(archive) ?? "Could not open archive")
         }
 
-        let tree = TreeBuilder()
-        while true {
-            var entry: OpaquePointer?
-            let result = archive_read_next_header(archive, &entry)
+        let deadline = Date().addingTimeInterval(timeLimit)
+        var entries: [Entry] = []
+        var stopReason: PreviewContents.StopReason?
+
+        while stopReason == nil {
+            try Task.checkCancellation()
+            if Date() >= deadline { stopReason = .timeLimit; break }
+
+            var next: OpaquePointer?
+            let result = archive_read_next_header(archive, &next)
             if result == Self.EOF { break }
-            guard result == Self.OK, let entry else {
-                throw ContentSourceError.cannotRead(Self.errorString(archive) ?? "Corrupt archive entry")
+            guard result == Self.OK || result == Self.WARN, let entry = next else {
+                // Show what was readable; only an archive with nothing to show is an error.
+                guard !entries.isEmpty else {
+                    throw ContentSourceError.cannotRead(Self.errorString(archive) ?? "This archive is damaged")
+                }
+                stopReason = .damaged
+                break
             }
-            guard let rawName = archive_entry_pathname(entry) else {
-                _ = archive_read_data_skip(archive)
-                continue
-            }
-            var path = String(cString: rawName)
+            guard let rawName = archive_entry_pathname(entry) else { continue }
+
+            var name = Data(bytes: rawName, count: strlen(rawName))
             let filetype = archive_entry_filetype(entry)
-            let isDir = (filetype & Self.AE_IFMT) == Self.AE_IFDIR || path.hasSuffix("/")
+            let isDirectory = (filetype & Self.AE_IFMT) == Self.AE_IFDIR || name.last == UInt8(ascii: "/")
             var size = Int64(archive_entry_size(entry))
             let mtime = archive_entry_mtime(entry)
-            // Raw entries (bare .gz) carry no name or size: tar always sets one.
-            if isBareGzip && archive_entry_size_is_set(entry) == 0 {
-                path = (url.lastPathComponent as NSString).deletingPathExtension
-                size = try Self.countData(archive)
+            // Raw entries (a bare .gz) carry no name or size: tar always sets one.
+            let isRaw = isSingleCompressedFile && archive_entry_size_is_set(entry) == 0
+
+            // Uncompressed containers seek past data. Compressed ones must be
+            // decompressed to reach the next header, so do that in steps that
+            // can be cancelled.
+            if isRaw || archive_filter_code(archive, 0) != Self.filterNone {
+                let measured: Int64
+                switch try Self.drain(archive, until: deadline) {
+                case .finished(let bytes): measured = bytes
+                case .damaged(let bytes): measured = bytes; stopReason = .damaged
+                case .timeLimit(let bytes): measured = bytes; stopReason = .timeLimit
+                }
+                if isRaw {
+                    name = Data((url.lastPathComponent as NSString).deletingPathExtension.utf8)
+                    size = measured
+                }
             }
-            tree.add(path: path, isDirectory: isDir, size: size,
-                     modified: mtime > 0 ? Date(timeIntervalSince1970: TimeInterval(mtime)) : nil)
-            _ = archive_read_data_skip(archive)
+            entries.append(Entry(name: name, isDirectory: isDirectory, size: size,
+                                 modified: mtime > 0 ? Date(timeIntervalSince1970: TimeInterval(mtime)) : nil))
         }
-        return PreviewContents(items: tree.items(), totalSize: tree.totalSize)
+
+        let decoder = NameDecoder(names: entries.map(\.name), preferredLanguages: preferredLanguages)
+        let tree = TreeBuilder()
+        for entry in entries {
+            tree.add(path: decoder.decode(entry.name), isDirectory: entry.isDirectory,
+                     size: entry.size, modified: entry.modified)
+        }
+        return PreviewContents(items: tree.items(), totalSize: tree.totalSize, stopReason: stopReason)
     }
 
-    /// A bare `.gz` (not `.tar.gz`) — usually one compressed file, not a tarball.
-    private var isBareGzip: Bool {
-        let name = url.lastPathComponent.lowercased()
-        return name.hasSuffix(".gz") && !name.hasSuffix(".tar.gz")
+    /// A lone compressed file ("notes.txt.gz") rather than a compressed tarball.
+    private var isSingleCompressedFile: Bool {
+        let name = url.lastPathComponent.lowercased() as NSString
+        return ["gz", "xz", "bz2"].contains(name.pathExtension)
+            && (name.deletingPathExtension as NSString).pathExtension != "tar"
     }
 
-    /// Decompresses the current entry just to measure it, since gzip has no
-    /// reliable size header.
-    private static func countData(_ archive: OpaquePointer) throws -> Int64 {
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    /// Reads through the current entry's data, counting it.
+    private static func drain(_ archive: OpaquePointer, until deadline: Date) throws -> Drain {
         var total: Int64 = 0
         while true {
-            let n = buffer.withUnsafeMutableBytes { archive_read_data(archive, $0.baseAddress, $0.count) }
-            if n == 0 { return total }
-            guard n > 0 else {
-                throw ContentSourceError.cannotRead(errorString(archive) ?? "Corrupt compressed data")
-            }
-            total += Int64(n)
+            try Task.checkCancellation()
+            if Date() >= deadline { return .timeLimit(total) }
+            var buffer: UnsafeRawPointer?
+            var size = 0
+            var offset: Int64 = 0
+            let result = archive_read_data_block(archive, &buffer, &size, &offset)
+            if result == EOF { return .finished(total) }
+            guard result == OK || result == WARN else { return .damaged(total) }
+            total += Int64(size)
         }
     }
 

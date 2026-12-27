@@ -17,7 +17,8 @@ int archive_read_support_format_raw(struct archive *);
 int archive_read_open_filename(struct archive *, const char *filename, size_t block_size);
 int archive_read_next_header(struct archive *, struct archive_entry **);
 int archive_read_data_skip(struct archive *);
-long archive_read_data(struct archive *, void *buffer, size_t size);
+int archive_read_data_block(struct archive *, const void **buffer, size_t *size, long long *offset);
+int archive_filter_code(struct archive *, int index);
 int archive_read_free(struct archive *);
 const char *archive_error_string(struct archive *);
 

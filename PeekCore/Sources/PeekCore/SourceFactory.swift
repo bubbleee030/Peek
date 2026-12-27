@@ -1,8 +1,10 @@
 import Foundation
 
 public enum SourceFactory {
-    /// Single-extension archive types. `.tar.gz` is handled by suffix below.
-    public static let archiveExtensions: Set<String> = ["zip", "zipx", "tar", "gz", "tgz"]
+    /// Matched on the last extension, so "x.tar.gz" counts as "gz".
+    public static let archiveExtensions: Set<String> = [
+        "zip", "zipx", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz", "tbz2", "7z", "rar", "iso",
+    ]
 
     public static func source(for url: URL) -> ContentSource? {
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
@@ -12,9 +14,7 @@ public enum SourceFactory {
         if values?.isDirectory == true {
             return FolderSource(url: url)
         }
-        let lastComponent = url.lastPathComponent.lowercased()
-        let ext = url.pathExtension.lowercased()
-        if lastComponent.hasSuffix(".tar.gz") || archiveExtensions.contains(ext) {
+        if archiveExtensions.contains(url.pathExtension.lowercased()) {
             return ArchiveSource(url: url)
         }
         return nil

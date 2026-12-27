@@ -5,7 +5,7 @@ public struct FolderSource: ContentSource {
     public init(url: URL) { self.url = url }
 
     private static let keys: [URLResourceKey] = [
-        .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .nameKey,
+        .isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey, .nameKey,
     ]
 
     public func read() throws -> PreviewContents {
@@ -24,6 +24,7 @@ public struct FolderSource: ContentSource {
         var items: [PreviewItem] = []
         var total: Int64 = 0
         for entry in entries {
+            try Task.checkCancellation()
             let values = try? entry.resourceValues(forKeys: Set(Self.keys))
             let isDir = values?.isDirectory ?? false
             let size = Int64(values?.fileSize ?? 0)
@@ -33,7 +34,8 @@ public struct FolderSource: ContentSource {
                 isDirectory: isDir,
                 sizeBytes: size,
                 modified: values?.contentModificationDate,
-                url: entry
+                url: entry,
+                isPackage: values?.isPackage ?? false
             ))
             total += size
         }

@@ -23,7 +23,8 @@ final class SourceFactoryTests: XCTestCase {
     }
 
     func testArchiveExtensionsReturnArchiveSource() {
-        for name in ["x.zip", "x.tar", "x.tgz", "x.tar.gz", "x.gz"] {
+        for name in ["x.zip", "x.tar", "x.tgz", "x.tar.gz", "x.gz",
+                     "x.7z", "x.tar.xz", "x.xz", "x.tar.bz2", "x.bz2", "x.rar", "x.iso"] {
             let url = URL(fileURLWithPath: "/tmp/\(name)")
             XCTAssertTrue(SourceFactory.source(for: url) is ArchiveSource, "\(name)")
         }

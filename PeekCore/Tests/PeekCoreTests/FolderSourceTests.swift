@@ -58,4 +58,16 @@ final class FolderSourceTests: XCTestCase {
         XCTAssertEqual(item.url?.deletingLastPathComponent().standardizedFileURL,
                        dir.standardizedFileURL)
     }
+
+    func testOnlyRealFoldersAreExpandable() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for name in ["Folder", "Thing.app"] {
+            try FileManager.default.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try FileManager.default.createSymbolicLink(at: dir.appendingPathComponent("loop"), withDestinationURL: dir)
+
+        let items = try FolderSource(url: dir).read().items
+        XCTAssertEqual(items.filter(\.isExpandable).map(\.name), ["Folder"])
+    }
 }
