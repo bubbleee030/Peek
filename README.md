@@ -8,10 +8,14 @@ Finder shows you a big useless icon when you Quick Look a folder or a `.zip`.
 **Peek** fixes that one thing: hit **space** and get a real listing of what's
 inside. Everything else still uses macOS's native Quick Look, untouched.
 
+**English** · [繁體中文](README.zh-TW.md)
+
 [![Download](https://img.shields.io/badge/Download-Peek%202.0.0-007AFF?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/bubbleee030/Peek/releases/latest)
 &nbsp;
 ![Platform](https://img.shields.io/badge/macOS-13%2B-000000?style=for-the-badge&logo=apple&logoColor=white)
 ![Permissions](https://img.shields.io/badge/Permissions-none-2EA44F?style=for-the-badge)
+
+<img src="docs/images/demo.gif" width="780" alt="Selecting a folder in Finder and pressing space: Peek lists its contents, opens a subfolder, then the arrow keys move through two archives">
 
 </div>
 
@@ -22,7 +26,7 @@ inside. Everything else still uses macOS's native Quick Look, untouched.
 | | |
 |---|---|
 | **Folders** | Real Finder icons, sizes and dates, folders first. Open subfolders in place. |
-| **Archives** | `.zip` · `.zipx` · `.tar` · `.tar.gz` · `.tar.xz` · `.tar.bz2` · `.7z` · `.rar` · `.iso`, and single `.gz` · `.xz` · `.bz2` files. Listed **without extracting**, as a folder tree. |
+| **Archives** | `.zip` · `.zipx` · `.tar` · `.tar.gz` · `.tar.xz` · `.tar.bz2` · `.7z` · `.iso`, and single `.gz` · `.xz` · `.bz2` files. Listed **without extracting**, as a folder tree. `.rar` is included but not tested yet. |
 | **Older archives** | Names from older Windows zips (Big5, Shift-JIS, GB18030, EUC-KR) are decoded instead of garbled. |
 | **Damaged archives** | Shows what can still be read, and says the list is incomplete. |
 | **Native** | Peek is a Quick Look extension, so the space key, arrow keys and window are macOS's own. |
