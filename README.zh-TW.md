@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/logo.png" width="128" alt="Peek 圖示">
+
 # Peek
 
 ### 按一下空白鍵，就能看到檔案夾和壓縮檔*裡面*有什麼。

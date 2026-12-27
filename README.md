@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/logo.png" width="128" alt="Peek app icon">
+
 # Peek
 
 ### See *inside* folders and archives — just press space.
